@@ -30,3 +30,4 @@ test_cov*
 *.mkv
 Wild_Life_Recordings/
 
+graphify-out/

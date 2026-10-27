@@ -15,7 +15,7 @@ Manages switching between:
 Works either:
   - Directly on an attached microSD card on macOS (/Volumes/bootfs or /Volumes/boot)
   - Locally on the Raspberry Pi (/boot/firmware or /boot)
-  - Remotely over SSH (--host david@pi-3)
+  - Remotely over SSH (--host david@pi-zero.local)
 """
 
 import argparse
@@ -26,7 +26,7 @@ import sys
 from typing import List, Optional
 
 FLAG_NAMES = ["maintenance", "no_shutdown"]
-DEFAULT_REMOTE_HOSTS = ["david@pi-3", "david@pi-zero.local"]
+DEFAULT_REMOTE_HOSTS = [os.environ.get("PI_HOST", "david@pi-zero.local"), "david@pi-3"]
 
 
 def find_local_boot_partitions() -> List[str]:
@@ -312,7 +312,7 @@ def main() -> int:
         "--host",
         type=str,
         default=None,
-        help="Optional SSH host (e.g. david@pi-3). If specified, manages maintenance over SSH.",
+        help="Optional SSH host (e.g. david@pi-zero.local or david@pi-3). If specified, manages maintenance over SSH.",
     )
     parser.add_argument(
         "--remote",

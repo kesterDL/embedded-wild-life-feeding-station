@@ -242,11 +242,39 @@ python3 Arduino_Nano/integ_test_scripts/test_pir_integration.py --dry-run
 
 The [`Pi_Zero/scripts`](Pi_Zero/scripts/) directory contains automated scripts to prepare and configure Raspberry Pi OS Lite on the Pi Zero W.
 
-### Step 1: Optimize OS for Fast Boot and Low Power
+### Step 1: Sync the `Pi_Zero` Directory to the Pi Zero
+
+Before running the setup scripts on the Pi, transfer the `Pi_Zero` directory from your development machine to the Raspberry Pi over your local network.
+
+From the repository root on your development machine:
+
+1. **Create the target project directory on the Pi:**
+   ```bash
+   ssh <user>@pi-zero.local "mkdir -p ~/SquirrelFeeder"
+   ```
+
+2. **Sync the `Pi_Zero` directory using `rsync` (recommended for incremental transfer):**
+   ```bash
+   rsync -avz --progress \
+     --exclude '.venv' \
+     --exclude '__pycache__' \
+     --exclude '.pytest_cache' \
+     Pi_Zero <user>@pi-zero.local:~/SquirrelFeeder/
+   ```
+
+   *(Alternatively, if `rsync` is not installed, use `scp`: `scp -r Pi_Zero <user>@pi-zero.local:~/SquirrelFeeder/`)*
+
+> [!TIP]
+> Replace `<user>` with your Raspberry Pi username (e.g. `david`). If using an IP address instead of mDNS, substitute `pi-zero.local` with the device's IP.
+
+### Step 2: Optimize OS for Fast Boot and Low Power
+
+Connect to your Raspberry Pi via SSH (`ssh <user>@pi-zero.local`) and navigate to the project root (`cd ~/SquirrelFeeder`).
 
 Because the Pi Zero W boots only when an animal visits, cold-boot latency must be minimized. Run [`optimize_os.sh`](Pi_Zero/scripts/optimize_os.sh) as root:
 
 ```bash
+cd ~/SquirrelFeeder
 sudo ./Pi_Zero/scripts/optimize_os.sh
 ```
 
@@ -263,20 +291,29 @@ sudo ./Pi_Zero/scripts/optimize_os.sh
 > [!NOTE]
 > Reboot the Raspberry Pi after running `optimize_os.sh` for kernel overlay changes to take effect.
 
-### Step 2: Install and Enable the Service
+### Step 3: Install and Enable the Service
 
-Install the recording orchestrator as a systemd service using [`install.sh`](Pi_Zero/scripts/install.sh):
+From `~/SquirrelFeeder` on the Pi, install the recording orchestrator as a systemd service using [`install.sh`](Pi_Zero/scripts/install.sh):
 
 ```bash
+cd ~/SquirrelFeeder
 sudo ./Pi_Zero/scripts/install.sh
 ```
 
 **What this script does:**
 
-1. Copies the `Pi_Zero` package to `/opt/squirrelfeeder/Pi_Zero`.
-2. Installs `gpac` (`MP4Box`) for native MP4 container muxing.
-3. Installs [`squirrel-record.service`](Pi_Zero/scripts/squirrel-record.service) to `/etc/systemd/system/squirrel-record.service`.
-4. Reloads the systemd daemon and enables the service to launch automatically upon boot.
+1. **Activates Bench / Developer Mode:** Automatically sets maintenance flags so auto-shutdown is disabled and SSH / Wi-Fi stay active during development.
+2. Copies the `Pi_Zero` package to `/opt/squirrelfeeder/Pi_Zero`.
+3. Prepares the `Wild_Life_Recordings` directory.
+4. Installs `ffmpeg` or `gpac` (`MP4Box`) for native MP4 container muxing.
+5. Installs [`squirrel-record.service`](Pi_Zero/scripts/squirrel-record.service) to `/etc/systemd/system/squirrel-record.service`.
+6. Reloads the systemd daemon and enables the service to launch automatically upon boot.
+
+> [!TIP]
+> After running `install.sh`, the device stays in Bench Mode so you can test freely. When you are ready for outdoor deployment on battery power, activate Field Mode:
+> ```bash
+> sudo ./Pi_Zero/scripts/maintenance.sh field
+> ```
 
 ### Service Inspection & Troubleshooting
 

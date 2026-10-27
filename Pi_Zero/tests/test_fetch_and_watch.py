@@ -248,6 +248,7 @@ class TestFetchAndWatch(unittest.TestCase):
         self.assertEqual(mock_run.call_count, 2)
         rsync_cmd = mock_run.call_args_list[0][0][0]
         self.assertIn("--remove-source-files", rsync_cmd)
+        self.assertIn("ssh -o ConnectTimeout=10", rsync_cmd)
         ssh_cmd = mock_run.call_args_list[1][0][0]
         self.assertEqual(ssh_cmd[0], "ssh")
         self.assertIn("rm -f", ssh_cmd[4])
@@ -284,6 +285,17 @@ class TestFetchAndWatch(unittest.TestCase):
         mock_gen_dashboard.return_value = "/path/to/metrics_dashboard.html"
         main()
         mock_gen_dashboard.assert_called_once()
+
+    @patch("Pi_Zero.scripts.fetch_and_watch.fetch_from_pi")
+    @patch("Pi_Zero.scripts.fetch_and_watch.find_mounted_sd_card_dir", return_value=None)
+    @patch("Pi_Zero.scripts.fetch_and_watch.get_candidate_files", return_value=[])
+    def test_main_custom_host_flag(self, mock_candidates, mock_find_sd, mock_fetch):
+        from Pi_Zero.scripts.fetch_and_watch import main
+        with patch("sys.argv", ["fetch_and_watch.py", "--host", "david@pi-zero.local"]):
+            with self.assertRaises(SystemExit):
+                main()
+            mock_fetch.assert_called_once()
+            self.assertEqual(mock_fetch.call_args.kwargs["host"], "david@pi-zero.local")
 
 
 if __name__ == "__main__":

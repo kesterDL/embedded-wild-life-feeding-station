@@ -11,7 +11,7 @@ This document provides both a **high-level quick setup guide** and a **detailed 
 
 ```mermaid
 flowchart LR
-    A[1. Enable Maintenance Mode] --> B[2. Transfer Code via scp]
+    A[1. Enable Maintenance Mode] --> B[2. Sync Code via rsync / scp]
     B --> C[3. Run Setup Scripts on Pi]
     C --> D[4. Execute Camera Tests]
     D --> E[5. Field Readiness & Remove Flag]
@@ -34,7 +34,7 @@ Before transferring files or installing background services, create a maintenanc
 
 ---
 
-### Step 2: Transfer the Code via `scp` (From Development Machine)
+### Step 2: Sync the Code (From Development Machine)
 From a terminal on your **development machine** (in the repository root), transfer the `Pi_Zero` package to the Raspberry Pi:
 
 1. Create the destination project directory on the Pi:
@@ -42,10 +42,16 @@ From a terminal on your **development machine** (in the repository root), transf
    ssh <user>@pi-zero.local "mkdir -p ~/SquirrelFeeder"
    ```
 
-2. Copy the `Pi_Zero` folder to the Pi using `scp`:
+2. Sync the `Pi_Zero` folder using `rsync` (recommended for incremental sync):
    ```bash
-   scp -r Pi_Zero <user>@pi-zero.local:~/SquirrelFeeder/
+   rsync -avz --progress \
+     --exclude '.venv' \
+     --exclude '__pycache__' \
+     --exclude '.pytest_cache' \
+     Pi_Zero <user>@pi-zero.local:~/SquirrelFeeder/
    ```
+
+   *(Alternatively, copy via `scp`: `scp -r Pi_Zero <user>@pi-zero.local:~/SquirrelFeeder/`)*
 
 ---
 
@@ -277,18 +283,24 @@ Before running the installer, transfer the repository files from your developmen
 
 #### What `install.sh` Performs Step-by-Step:
 
-1. **Deploys Codebase to `/opt/squirrelfeeder`:**  
+1. **Activates Bench / Developer Mode:**  
+   Calls `maintenance.sh bench` and creates maintenance flags (`/boot/firmware/maintenance`, etc.) so auto-shutdown is disabled and SSH/Wi-Fi remain online for bench testing.
+2. **Deploys Codebase to `/opt/squirrelfeeder`:**  
    Copies all source modules (`orchestrator.py`, `camera_service.py`, `storage_manager.py`, `watchdog_bridge.py`) and scripts to `/opt/squirrelfeeder/Pi_Zero/`.
-2. **Prepares the Recording Destination:**  
-   - Detects the FAT32 boot partition mount (`/boot/firmware` on Bookworm, `/boot` on Bullseye).
-   - Creates the `Wild_Life_Recordings` folder and sets open permissions (`chmod 777`).
-   - Creates a symlink `/home/<user>/Wild_Life_Recordings` pointing to the partition for the active non-root user.
-3. **Installs MP4 Packaging Utilities:**  
+3. **Prepares the Recording Destination:**  
+   Creates the `Wild_Life_Recordings` directory, assigns permissions, and prepares maintenance flags.
+4. **Installs MP4 Packaging Utilities:**  
    Installs `gpac` (`MP4Box`) or `ffmpeg` so raw `.h264` camera streams are packaged into `.mp4` containers.
-4. **Installs the Systemd Unit:**  
+5. **Installs the Systemd Unit:**  
    Copies [`/Pi_Zero/scripts/squirrel-record.service`](/Pi_Zero/scripts/squirrel-record.service) to `/etc/systemd/system/squirrel-record.service` with permissions `644`.
-5. **Registers and Enables the Service:**  
+6. **Registers and Enables the Service:**  
    Runs `systemctl daemon-reload` and `systemctl enable squirrel-record.service` so it triggers on every cold boot.
+
+> [!NOTE]
+> When you are finished with bench development and ready to install the system in the field on battery power, activate field mode:
+> ```bash
+> sudo ./Pi_Zero/scripts/maintenance.sh field
+> ```
 
 ---
 
