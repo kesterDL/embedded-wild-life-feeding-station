@@ -150,10 +150,13 @@ optimize_pi_zero() {
   echo ""
 
   # 1. Mask non-essential services
-  echo "[1/4] Masking unnecessary services for Pi Zero..."
+  echo "[1/5] Masking unnecessary services for Pi Zero..."
   SERVICES=(
     bluetooth.service
     hciuart.service
+    rpi-resize-swap-file.service
+    systemd-rfkill.service
+    e2scrub_reap.service
     # avahi-daemon.service allows mDNS / SSH over USB gadget - keep active for development
     triggerhappy.service
     ModemManager.service
@@ -181,7 +184,7 @@ optimize_pi_zero() {
   touch /etc/cloud/cloud-init.disabled
 
   # 2. Add Fast Boot Config to /boot/config.txt or /boot/firmware/config.txt
-  echo "[2/4] Optimizing config.txt for Pi Zero..."
+  echo "[2/5] Optimizing config.txt for Pi Zero..."
   CONFIG_TXT="/boot/config.txt"
   if [ -f "/boot/firmware/config.txt" ]; then
     CONFIG_TXT="/boot/firmware/config.txt"
@@ -200,12 +203,32 @@ optimize_pi_zero() {
     grep -q "hdmi_blanking=2" "$CONFIG_TXT" || echo "hdmi_blanking=2" >> "$CONFIG_TXT"
   fi
 
-  # 3. Create Mountpoint for Removable USB Drive
-  echo "[3/4] Ensuring /mnt/usb_storage mountpoint exists..."
+  # 3. Add Fast Boot Kernel Parameters to cmdline.txt
+  echo "[3/5] Applying fastboot kernel parameters to cmdline.txt..."
+  CMDLINE_TXT="/boot/cmdline.txt"
+  if [ -f "/boot/firmware/cmdline.txt" ]; then
+    CMDLINE_TXT="/boot/firmware/cmdline.txt"
+  fi
+
+  if [ -n "$CMDLINE_TXT" ] && [ -f "$CMDLINE_TXT" ]; then
+    CURRENT_CMDLINE=$(tr -d '\r\n' < "$CMDLINE_TXT")
+    FASTBOOT_FLAGS=("quiet" "loglevel=3" "fsck.mode=skip" "fastboot" "systemd.show_status=0")
+    MODIFIED=false
+    for flag in "${FASTBOOT_FLAGS[@]}"; do
+      case " $CURRENT_CMDLINE " in
+        *" $flag "*) ;;
+        *) CURRENT_CMDLINE="${CURRENT_CMDLINE} ${flag}"; MODIFIED=true ;;
+      esac
+    done
+    [ "$MODIFIED" = true ] && echo "$CURRENT_CMDLINE" > "$CMDLINE_TXT"
+  fi
+
+  # 4. Create Mountpoint for Removable USB Drive
+  echo "[4/5] Ensuring /mnt/usb_storage mountpoint exists..."
   mkdir -p /mnt/usb_storage
 
-  # 4. Turn Off HDMI and LEDs in rc.local
-  echo "[4/4] Configuring low-power hardware shutoffs in rc.local..."
+  # 5. Turn Off HDMI and LEDs in rc.local
+  echo "[5/5] Configuring low-power hardware shutoffs in rc.local..."
   RC_LOCAL="/etc/rc.local"
   if [ -f "$RC_LOCAL" ]; then
     if ! grep -q "tvservice -o" "$RC_LOCAL"; then

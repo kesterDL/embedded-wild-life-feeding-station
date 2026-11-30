@@ -56,7 +56,10 @@ class TestMaintenance(unittest.TestCase):
         res = set_maintenance_remote("david@pi-3", enable=True)
         self.assertTrue(res)
         mock_run.assert_called_once()
-        self.assertIn("touch", mock_run.call_args[0][0][-1])
+        cmd = mock_run.call_args[0][0][-1]
+        self.assertIn("touch", cmd)
+        self.assertIn("enable NetworkManager.service", cmd)
+        self.assertIn("start NetworkManager.service", cmd)
 
     @patch("subprocess.run")
     def test_set_maintenance_remote_disable(self, mock_run):
@@ -64,7 +67,27 @@ class TestMaintenance(unittest.TestCase):
         res = set_maintenance_remote("david@pi-3", enable=False)
         self.assertTrue(res)
         mock_run.assert_called_once()
-        self.assertIn("rm -f", mock_run.call_args[0][0][-1])
+        cmd = mock_run.call_args[0][0][-1]
+        self.assertIn("rm -f", cmd)
+        self.assertNotIn("stop NetworkManager.service", cmd)
+        self.assertIn("disable NetworkManager.service", cmd)
+
+    @patch("shutil.which", return_value="/bin/systemctl")
+    @patch("subprocess.run")
+    def test_set_maintenance_local_networkmanager(self, mock_run, mock_which):
+        # Enable (Bench mode)
+        set_maintenance_local(self.boot_dir, enable=True, toggle_hardware=True)
+        calls = [c[0][0] for c in mock_run.call_args_list]
+        self.assertTrue(any("enable" in c and "NetworkManager.service" in c for c in calls))
+        self.assertTrue(any("start" in c and "NetworkManager.service" in c for c in calls))
+
+        mock_run.reset_mock()
+
+        # Disable (Field mode)
+        set_maintenance_local(self.boot_dir, enable=False, toggle_hardware=True)
+        calls = [c[0][0] for c in mock_run.call_args_list]
+        self.assertFalse(any("stop" in c and "NetworkManager.service" in c for c in calls))
+        self.assertTrue(any("disable" in c and "NetworkManager.service" in c for c in calls))
 
     @patch("subprocess.run")
     def test_check_maintenance_remote(self, mock_run):

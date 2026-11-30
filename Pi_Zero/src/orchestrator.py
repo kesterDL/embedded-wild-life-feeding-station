@@ -243,6 +243,11 @@ class MediaOrchestrator:
             # 4. Signal Shutdown ACK to Arduino Nano & Halt System
             if dry_run or self.is_maintenance_mode():
                 logger.info("Maintenance mode or dry-run active. Skipping watchdog shutdown ACK and system poweroff.")
+                if self.is_maintenance_mode() and shutil.which("systemctl"):
+                    try:
+                        subprocess.run(["systemctl", "start", "NetworkManager.service"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    except Exception as e:
+                        logger.warning(f"Could not start NetworkManager.service: {e}")
             else:
                 logger.info("Signaling shutdown ACK to Arduino Nano watchdog...")
                 self.watchdog_bridge.signal_shutdown_ack()
