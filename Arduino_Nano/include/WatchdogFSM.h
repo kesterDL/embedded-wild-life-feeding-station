@@ -46,8 +46,8 @@ public:
 
   // Power & Sleep Control
   void enterDeepSleep();
-  void cutPower();
-  void applyPower();
+  static void cutPower();
+  static void applyPower();
 
   // State Inspection
   WatchdogState getState() const { return m_state; }
