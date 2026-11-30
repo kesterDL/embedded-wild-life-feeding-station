@@ -203,6 +203,11 @@ class MediaOrchestrator:
                 throttled_state=throttled_state
             )
             logger.info(f"Target recording path: {video_path}")
+            if hasattr(self.camera_service, "wait_for_camera"):
+                logger.info("Waiting for camera sensor readiness...")
+                if not self.camera_service.wait_for_camera(timeout_sec=8.0):
+                    logger.warning("Camera readiness poll timed out, proceeding to capture attempt...")
+
             self.camera_service.record_video(video_path)
             logger.info("Video recording completed successfully.")
             status = "SUCCESS"
@@ -238,6 +243,11 @@ class MediaOrchestrator:
             # 4. Signal Shutdown ACK to Arduino Nano & Halt System
             if dry_run or self.is_maintenance_mode():
                 logger.info("Maintenance mode or dry-run active. Skipping watchdog shutdown ACK and system poweroff.")
+                if self.is_maintenance_mode() and shutil.which("systemctl"):
+                    try:
+                        subprocess.run(["systemctl", "start", "NetworkManager.service"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    except Exception as e:
+                        logger.warning(f"Could not start NetworkManager.service: {e}")
             else:
                 logger.info("Signaling shutdown ACK to Arduino Nano watchdog...")
                 self.watchdog_bridge.signal_shutdown_ack()

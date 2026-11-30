@@ -15,18 +15,19 @@ Manages switching between:
 Works either:
   - Directly on an attached microSD card on macOS (/Volumes/bootfs or /Volumes/boot)
   - Locally on the Raspberry Pi (/boot/firmware or /boot)
-  - Remotely over SSH (--host david@pi-3)
+  - Remotely over SSH (--host david@pi-zero.local)
 """
 
 import argparse
 import glob
 import os
+import shutil
 import subprocess
 import sys
 from typing import List, Optional
 
 FLAG_NAMES = ["maintenance", "no_shutdown"]
-DEFAULT_REMOTE_HOSTS = ["david@pi-3", "david@pi-zero.local"]
+DEFAULT_REMOTE_HOSTS = [os.environ.get("PI_HOST", "david@pi-zero.local"), "david@pi-3"]
 
 
 def find_local_boot_partitions() -> List[str]:
@@ -193,6 +194,17 @@ def set_maintenance_local(
                 toggle_config_param(config_path, "dtoverlay=disable-wifi", active=disable_wifi)
                 toggle_config_param(config_path, "hdmi_blanking=2", active=True)
 
+    # 3. Manage NetworkManager service when running locally on Linux
+    if toggle_hardware and shutil.which("systemctl"):
+        cmd_prefix = ["sudo", "systemctl"] if (hasattr(os, "geteuid") and os.geteuid() != 0) else ["systemctl"]
+        if enable:
+            subprocess.run(cmd_prefix + ["enable", "NetworkManager.service"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(cmd_prefix + ["start", "NetworkManager.service"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            if not keep_wifi:
+                # Disable on next boot only; do not stop immediately to preserve active SSH session
+                subprocess.run(cmd_prefix + ["disable", "NetworkManager.service"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     # Flush disk buffers so removing the SD card doesn't lose the changes
     try:
         if hasattr(os, "sync"):
@@ -225,6 +237,8 @@ def set_maintenance_remote(
                 "    sudo sed -i 's/^[[:space:]]*hdmi_blanking=2/# hdmi_blanking=2/' \"$CFG\"; "
                 "  fi; "
                 "done; "
+                "sudo systemctl enable NetworkManager.service 2>/dev/null || true; "
+                "sudo systemctl start NetworkManager.service 2>/dev/null || true; "
             )
     else:
         cmd_str = (
@@ -250,6 +264,10 @@ def set_maintenance_remote(
                 "  fi; "
                 "done; "
             )
+            if not keep_wifi:
+                cmd_str += (
+                    "sudo systemctl disable NetworkManager.service 2>/dev/null || true; "
+                )
 
     res = subprocess.run(["ssh", "-tt", "-o", "ConnectTimeout=5", host, cmd_str], check=False)
     return res.returncode == 0
@@ -312,7 +330,7 @@ def main() -> int:
         "--host",
         type=str,
         default=None,
-        help="Optional SSH host (e.g. david@pi-3). If specified, manages maintenance over SSH.",
+        help="Optional SSH host (e.g. david@pi-zero.local or david@pi-3). If specified, manages maintenance over SSH.",
     )
     parser.add_argument(
         "--remote",
@@ -373,6 +391,7 @@ def main() -> int:
                 print(f"✓ BENCH / MAINTENANCE MODE ENABLED on {target_dir}")
                 print("  - Auto-Shutdown : DISABLED (Pi will stay powered on after recording)")
                 print("  - Wi-Fi         : ENABLED (dtoverlay=disable-wifi commented out)")
+                print("  - NetworkManager: ENABLED (re-enabled for development)")
                 print("  - HDMI Display  : ENABLED (hdmi_blanking=2 commented out)")
                 print("  The Pi is now ready for developer SSH and monitor debugging.")
                 print("  When ready for the field, run: ./maintenance.sh field")
@@ -381,6 +400,7 @@ def main() -> int:
                 print("  - Auto-Shutdown : ENABLED (Pi will halt after 20s recording)")
                 if not args.keep_wifi:
                     print("  - Wi-Fi         : DISABLED (saves ~30-50 mA battery power)")
+                    print("  - NetworkManager: DISABLED (saves ~95s boot timeout & CPU spin)")
                 else:
                     print("  - Wi-Fi         : KEPT ENABLED (--keep-wifi flag used)")
                 print("  - HDMI Display  : DISABLED (saves ~25-30 mA battery power)")
@@ -418,11 +438,13 @@ def main() -> int:
             print(f"✓ BENCH MODE ENABLED on {remote_host}")
             print("  - Auto-Shutdown : DISABLED (Pi stays powered on)")
             print("  - Wi-Fi & HDMI  : ENABLED for development access")
+            print("  - NetworkManager: ENABLED")
         else:
             print(f"✓ FIELD MODE ENABLED on {remote_host}")
             print("  - Auto-Shutdown : ENABLED (Pi halts after recording)")
             if not args.keep_wifi:
                 print("  - Wi-Fi         : DISABLED on next boot")
+                print("  - NetworkManager: DISABLED (saves ~95s boot timeout)")
             print("  - HDMI          : DISABLED on next boot")
         return 0
     else:

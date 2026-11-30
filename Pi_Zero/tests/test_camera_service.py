@@ -80,7 +80,21 @@ class TestCameraService(unittest.TestCase):
         mock_which.side_effect = lambda cmd: "/usr/bin/rpicam-vid" if cmd == "rpicam-vid" else None
         mock_run.return_value = MagicMock(returncode=1, stderr="Camera hardware timeout")
         with self.assertRaises(CameraError):
-            self.camera.record_video("/mnt/usb_storage/videos/clip_test.mp4")
+            self.camera.record_video("/mnt/usb_storage/videos/clip_test.mp4", retries=0)
+
+    @patch("shutil.which")
+    @patch("subprocess.run")
+    def test_wait_for_camera_detects_sensor(self, mock_run, mock_which):
+        mock_which.side_effect = lambda cmd: "/usr/bin/rpicam-hello" if "hello" in cmd else None
+        mock_run.return_value = MagicMock(returncode=0, stdout="Available cameras\n0 : ov5647 [2592x1944]", stderr="")
+        self.assertTrue(self.camera.wait_for_camera(timeout_sec=1.0, poll_interval=0.1))
+
+    @patch("shutil.which")
+    @patch("subprocess.run")
+    def test_wait_for_camera_timeout(self, mock_run, mock_which):
+        mock_which.side_effect = lambda cmd: "/usr/bin/rpicam-hello" if "hello" in cmd else None
+        mock_run.return_value = MagicMock(returncode=1, stdout="No cameras available!", stderr="")
+        self.assertFalse(self.camera.wait_for_camera(timeout_sec=0.2, poll_interval=0.05))
 
 
 if __name__ == "__main__":

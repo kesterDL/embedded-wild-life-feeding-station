@@ -26,7 +26,8 @@ import subprocess
 import sys
 from typing import List, Optional
 
-HOST = "david@pi-3"
+DEFAULT_HOST = os.environ.get("PI_HOST", "david@pi-zero.local")
+HOST = DEFAULT_HOST
 VLC_PATH = "/Applications/VLC.app/Contents/MacOS/VLC"
 RECORDINGS_DIR_NAME = "Wild_Life_Recordings"
 
@@ -102,7 +103,7 @@ def fetch_from_pi(
         print(f"=== Fetching recordings from {host}:~/{candidate}/ ===")
         if rsync_bin:
             print("Syncing recordings via rsync (incremental, preserves timestamps)...")
-            cmd = [rsync_bin, "-avz", "--copy-links"]
+            cmd = [rsync_bin, "-avz", "--copy-links", "-e", "ssh -o ConnectTimeout=10"]
             if delete_source:
                 cmd.append("--remove-source-files")
             cmd.extend([f"{host}:~/{candidate}/", f"{dest_dir}/"])
@@ -123,7 +124,7 @@ def fetch_from_pi(
                     log_dest = os.path.join(dest_dir, "lifecycle.log")
                     for remote_log in ["/boot/firmware/lifecycle.log", "/boot/lifecycle.log"]:
                         subprocess.run(
-                            ["scp", "-p", f"{host}:{remote_log}", log_dest],
+                            ["scp", "-o", "ConnectTimeout=5", "-p", f"{host}:{remote_log}", log_dest],
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
                             check=False
@@ -135,7 +136,7 @@ def fetch_from_pi(
 
         # Fallback to scp command preserving timestamps
         print("Connecting via scp (enter password if prompted)...")
-        cmd = ["scp", "-p", f"{host}:~/{candidate}/*", dest_dir]
+        cmd = ["scp", "-o", "ConnectTimeout=10", "-p", f"{host}:~/{candidate}/*", dest_dir]
         res = subprocess.run(cmd, check=False)
         if res.returncode == 0:
             print("✓ Files fetched successfully.")
@@ -625,6 +626,14 @@ def main():
         print(f"✓ Metrics dashboard generated at: {dashboard_path}")
         if not args.sync and not args.file and not args.list:
             return
+    else:
+        local_log = os.path.join(local_dir, "lifecycle.log")
+        if os.path.exists(local_log) and os.path.getsize(local_log) > 0:
+            try:
+                from Pi_Zero.scripts.visualize_metrics import generate_dashboard_from_dir
+                generate_dashboard_from_dir(recordings_dir=local_dir, open_browser=False)
+            except Exception:
+                pass
 
     if args.list:
         list_recordings(candidates)
