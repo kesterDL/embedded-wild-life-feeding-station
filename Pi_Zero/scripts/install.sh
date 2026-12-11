@@ -28,6 +28,7 @@ fi
 for BOOT_DIR in /boot/firmware /boot /Volumes/bootfs /Volumes/boot; do
   if [ -d "$BOOT_DIR" ]; then
     touch "${BOOT_DIR}/maintenance" "${BOOT_DIR}/no_shutdown" 2>/dev/null || true
+    break
   fi
 done
 

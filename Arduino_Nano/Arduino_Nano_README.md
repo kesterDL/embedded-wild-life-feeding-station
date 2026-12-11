@@ -1,6 +1,6 @@
 # Arduino Nano Watchdog Node: Architecture & Behavior
 
-This document provides a detailed explanation of the firmware execution lifecycle, state transitions, hardware signal interactions, and power-saving mechanisms for the **Arduino Nano V3.0 Watchdog Node** located in [`Arduino_Nano/`](file:///Users/davidkester/Workspace/SquirrelFeeder/Arduino_Nano).
+This document provides a detailed explanation of the firmware execution lifecycle, state transitions, hardware signal interactions, and power-saving mechanisms for the **Arduino Nano V3.0 Watchdog Node** located in [`Arduino_Nano/`](SquirrelFeeder/Arduino_Nano).
 
 ---
 
@@ -94,7 +94,7 @@ classDiagram
 
 ## 4. Finite State Machine (FSM) Workflow & State Diagram
 
-The core behavior is implemented as a deterministic finite state machine defined in [`WatchdogFSM.h`](file:///Users/davidkester/Workspace/SquirrelFeeder/Arduino_Nano/include/WatchdogFSM.h) and [`WatchdogFSM.cpp`](file:///Users/davidkester/Workspace/SquirrelFeeder/Arduino_Nano/src/WatchdogFSM.cpp).
+The core behavior is implemented as a deterministic finite state machine defined in [`WatchdogFSM.h`](SquirrelFeeder/Arduino_Nano/include/WatchdogFSM.h) and [`WatchdogFSM.cpp`](SquirrelFeeder/Arduino_Nano/src/WatchdogFSM.cpp).
 
 ### FSM State Diagram
 
@@ -271,4 +271,4 @@ The firmware is designed with testability at its core:
        -o test_runner && ./test_runner
    ```
 2. **Physical Integration Testing:**
-   Using [`test_pir_sensor.ino`](file:///Users/davidkester/Workspace/SquirrelFeeder/Arduino_Nano/integ_test_scripts/test_pir_sensor.ino) and [`test_pir_integration.py`](file:///Users/davidkester/Workspace/SquirrelFeeder/Arduino_Nano/integ_test_scripts/test_pir_integration.py), developers can connect the physical Nano and PIR sensor via USB serial to calibrate trigger sensitivity and verify hardware interrupt timing before connecting the Raspberry Pi.
+   Using [`test_pir_sensor.ino`](SquirrelFeeder/Arduino_Nano/integ_test_scripts/test_pir_sensor.ino) and [`test_pir_integration.py`](SquirrelFeeder/Arduino_Nano/integ_test_scripts/test_pir_integration.py), developers can connect the physical Nano and PIR sensor via USB serial to calibrate trigger sensitivity and verify hardware interrupt timing before connecting the Raspberry Pi.

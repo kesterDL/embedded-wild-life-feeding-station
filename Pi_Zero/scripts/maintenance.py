@@ -57,9 +57,65 @@ def find_local_boot_partitions() -> List[str]:
     return found
 
 
-def get_maintenance_status_local(boot_dir: str) -> bool:
-    """Returns True if any maintenance flag file exists in the given boot directory."""
-    return any(os.path.exists(os.path.join(boot_dir, name)) for name in FLAG_NAMES)
+def get_recordings_flag_dirs() -> List[str]:
+    """Returns candidate recordings directories that may hold maintenance flags.
+
+    Resolves the invoking user's home directory even when executed under sudo
+    (where '~' expands to '/root'), along with standard Pi deployment paths.
+    """
+    home_dirs: List[str] = []
+    sudo_user = os.environ.get("SUDO_USER")
+    if sudo_user and sudo_user != "root":
+        home_dirs.append(os.path.join("/home", sudo_user))
+    home_dirs.append(os.path.expanduser("~"))
+    home_dirs.append("/home/david")
+
+    dirs: List[str] = []
+    for home in home_dirs:
+        for rel in ("Wild_Life_Recordings", os.path.join("SquirrelFeeder", "Wild_Life_Recordings")):
+            candidate = os.path.join(home, rel)
+            if candidate not in dirs:
+                dirs.append(candidate)
+
+    if "/var/media/Wild_Life_Recordings" not in dirs:
+        dirs.append("/var/media/Wild_Life_Recordings")
+
+    return dirs
+
+
+def _paired_boot_dirs(boot_dir: str) -> List[str]:
+    """Returns companion Linux boot directories when /boot/firmware and /boot both exist."""
+    paired: List[str] = []
+    if boot_dir == "/boot/firmware" and os.path.isdir("/boot"):
+        paired.append("/boot")
+    elif boot_dir == "/boot" and os.path.isdir("/boot/firmware"):
+        paired.append("/boot/firmware")
+    return paired
+
+
+def find_active_flag_files_local(
+    boot_dir: str, extra_flag_dirs: Optional[List[str]] = None
+) -> List[str]:
+    """Returns all existing maintenance flag file paths across boot and extra directories."""
+    search_dirs: List[str] = [boot_dir]
+    for d in _paired_boot_dirs(boot_dir) + (extra_flag_dirs or []):
+        if d and d not in search_dirs:
+            search_dirs.append(d)
+
+    found: List[str] = []
+    for directory in search_dirs:
+        for name in FLAG_NAMES:
+            candidate = os.path.join(directory, name)
+            if os.path.exists(candidate):
+                found.append(candidate)
+    return found
+
+
+def get_maintenance_status_local(
+    boot_dir: str, extra_flag_dirs: Optional[List[str]] = None
+) -> bool:
+    """Returns True if any maintenance flag file exists in the boot or extra directories."""
+    return bool(find_active_flag_files_local(boot_dir, extra_flag_dirs=extra_flag_dirs))
 
 
 def toggle_config_param(config_path: str, param: str, active: bool) -> bool:
@@ -125,11 +181,29 @@ def toggle_config_param(config_path: str, param: str, active: bool) -> bool:
         return False
 
 
+def _remove_flag_file(target: str) -> bool:
+    """Removes a single flag file if present, using sudo when the parent dir is not writable."""
+    if not os.path.exists(target):
+        return True
+    parent_dir = os.path.dirname(target)
+    needs_sudo = not os.access(parent_dir, os.W_OK)
+    try:
+        if needs_sudo:
+            res = subprocess.run(["sudo", "rm", "-f", target], check=False)
+            return res.returncode == 0
+        os.remove(target)
+        return True
+    except OSError as e:
+        print(f"[ERROR] Failed to remove {target}: {e}", file=sys.stderr)
+        return False
+
+
 def set_maintenance_local(
     boot_dir: str,
     enable: bool,
     toggle_hardware: bool = True,
-    keep_wifi: bool = False
+    keep_wifi: bool = False,
+    extra_flag_dirs: Optional[List[str]] = None,
 ) -> bool:
     """Enables (Bench Mode) or disables (Field Mode) maintenance on local boot directory.
 
@@ -138,15 +212,16 @@ def set_maintenance_local(
         enable: True for Bench Mode (stay awake, Wi-Fi on), False for Field Mode (auto-shutdown, Wi-Fi off).
         toggle_hardware: If True, toggles Wi-Fi and HDMI directives in config.txt.
         keep_wifi: If True, forces Wi-Fi to remain enabled even in Field Mode.
+        extra_flag_dirs: Additional directories to clean when disabling maintenance mode.
     """
     success = True
     needs_sudo = not os.access(boot_dir, os.W_OK)
 
     # 1. Manage flag files
-    for name in FLAG_NAMES:
-        target = os.path.join(boot_dir, name)
-        try:
-            if enable:
+    if enable:
+        for name in FLAG_NAMES:
+            target = os.path.join(boot_dir, name)
+            try:
                 if needs_sudo:
                     res = subprocess.run(["sudo", "touch", target], check=False)
                     if res.returncode != 0:
@@ -154,31 +229,21 @@ def set_maintenance_local(
                 else:
                     with open(target, "w") as f:
                         f.write("# Maintenance mode flag: prevents auto-shutdown\n")
-            else:
-                if os.path.exists(target):
-                    if needs_sudo:
-                        res = subprocess.run(["sudo", "rm", "-f", target], check=False)
-                        if res.returncode != 0:
-                            success = False
-                    else:
-                        os.remove(target)
-        except OSError as e:
-            print(f"[ERROR] Failed to update {target}: {e}", file=sys.stderr)
-            success = False
+            except OSError as e:
+                print(f"[ERROR] Failed to update {target}: {e}", file=sys.stderr)
+                success = False
+    else:
+        cleanup_dirs: List[str] = [boot_dir]
+        for d in _paired_boot_dirs(boot_dir) + (extra_flag_dirs or []) + get_recordings_flag_dirs():
+            if d and d not in cleanup_dirs:
+                cleanup_dirs.append(d)
 
-    # Also clean ~/Wild_Life_Recordings if flags were created there
-    if not enable:
-        for home_dir in [
-            os.path.expanduser("~/Wild_Life_Recordings"),
-            os.path.expanduser("~/SquirrelFeeder/Wild_Life_Recordings")
-        ]:
+        for directory in cleanup_dirs:
             for name in FLAG_NAMES:
-                flag = os.path.join(home_dir, name)
-                if os.path.exists(flag):
-                    try:
-                        os.remove(flag)
-                    except OSError:
-                        pass
+                target = os.path.join(directory, name)
+                if os.path.exists(target):
+                    if not _remove_flag_file(target):
+                        success = False
 
     # 2. Manage config.txt Wi-Fi & HDMI directives
     if toggle_hardware:
@@ -244,7 +309,11 @@ def set_maintenance_remote(
         cmd_str = (
             "sudo rm -f /boot/firmware/maintenance /boot/firmware/no_shutdown "
             "/boot/maintenance /boot/no_shutdown "
-            "~/Wild_Life_Recordings/maintenance ~/Wild_Life_Recordings/no_shutdown 2>/dev/null || true; "
+            "~/Wild_Life_Recordings/maintenance ~/Wild_Life_Recordings/no_shutdown "
+            "~/SquirrelFeeder/Wild_Life_Recordings/maintenance ~/SquirrelFeeder/Wild_Life_Recordings/no_shutdown "
+            "/home/david/Wild_Life_Recordings/maintenance /home/david/Wild_Life_Recordings/no_shutdown "
+            "/var/media/Wild_Life_Recordings/maintenance /var/media/Wild_Life_Recordings/no_shutdown "
+            "2>/dev/null || true; "
         )
         if toggle_hardware:
             cmd_str += (
@@ -278,7 +347,10 @@ def check_maintenance_remote(host: str) -> Optional[bool]:
     check_cmd = (
         "test -f /boot/firmware/maintenance || test -f /boot/firmware/no_shutdown || "
         "test -f /boot/maintenance || test -f /boot/no_shutdown || "
-        "test -f ~/Wild_Life_Recordings/maintenance"
+        "test -f ~/Wild_Life_Recordings/maintenance || test -f ~/Wild_Life_Recordings/no_shutdown || "
+        "test -f ~/SquirrelFeeder/Wild_Life_Recordings/maintenance || test -f ~/SquirrelFeeder/Wild_Life_Recordings/no_shutdown || "
+        "test -f /home/david/Wild_Life_Recordings/maintenance || test -f /home/david/Wild_Life_Recordings/no_shutdown || "
+        "test -f /var/media/Wild_Life_Recordings/maintenance || test -f /var/media/Wild_Life_Recordings/no_shutdown"
     )
     res = subprocess.run(
         ["ssh", "-o", "ConnectTimeout=5", host, check_cmd],
@@ -358,8 +430,13 @@ def main() -> int:
     # Determine whether to operate on local SD card or remote SSH
     if local_partitions and not args.remote and not args.host:
         target_dir = local_partitions[0]
+        extra_dirs = list(local_partitions[1:])
+        if target_dir in ("/boot/firmware", "/boot"):
+            extra_dirs.extend(get_recordings_flag_dirs())
+
         if is_status:
-            active = get_maintenance_status_local(target_dir)
+            active_flags = find_active_flag_files_local(target_dir, extra_flag_dirs=extra_dirs)
+            active = bool(active_flags)
             cfg_path = os.path.join(target_dir, "config.txt")
             wifi_disabled = False
             hdmi_disabled = False
@@ -376,6 +453,8 @@ def main() -> int:
             print(f"Target Boot Partition: {target_dir}")
             print(f"  Mode               : {'BENCH / DEV MODE' if active else 'AUTONOMOUS FIELD MODE'}")
             print(f"  Auto-Shutdown      : {'DISABLED (Pi stays powered on)' if active else 'ENABLED (Pi halts after 20s recording)'}")
+            if active_flags:
+                print(f"  Active Flags       : {', '.join(active_flags)}")
             print(f"  Wi-Fi Radio        : {'DISABLED (dtoverlay=disable-wifi)' if wifi_disabled else 'ENABLED'}")
             print(f"  HDMI Circuitry     : {'DISABLED (hdmi_blanking=2)' if hdmi_disabled else 'ENABLED'}")
             return 0
@@ -384,7 +463,8 @@ def main() -> int:
             target_dir,
             enable=enable,
             toggle_hardware=toggle_hardware,
-            keep_wifi=args.keep_wifi
+            keep_wifi=args.keep_wifi,
+            extra_flag_dirs=local_partitions[1:],
         )
         if ok:
             if enable:

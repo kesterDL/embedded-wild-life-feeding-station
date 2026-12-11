@@ -7,8 +7,10 @@ from unittest.mock import MagicMock, patch
 
 from Pi_Zero.scripts.maintenance import (
     check_maintenance_remote,
+    find_active_flag_files_local,
     find_local_boot_partitions,
     get_maintenance_status_local,
+    get_recordings_flag_dirs,
     main,
     set_maintenance_local,
     set_maintenance_remote,
@@ -153,6 +155,63 @@ class TestMaintenance(unittest.TestCase):
             code = main()
             self.assertEqual(code, 0)
             self.assertTrue(get_maintenance_status_local(self.boot_dir))
+
+    def test_field_mode_cleans_extra_boot_and_recordings_flags(self):
+        with tempfile.TemporaryDirectory() as extra_boot, tempfile.TemporaryDirectory() as rec_dir:
+            for d in (self.boot_dir, extra_boot, rec_dir):
+                for name in ("maintenance", "no_shutdown"):
+                    with open(os.path.join(d, name), "w") as f:
+                        f.write("")
+
+            self.assertTrue(
+                get_maintenance_status_local(self.boot_dir, extra_flag_dirs=[extra_boot, rec_dir])
+            )
+            active_flags = find_active_flag_files_local(
+                self.boot_dir, extra_flag_dirs=[extra_boot, rec_dir]
+            )
+            self.assertEqual(len(active_flags), 6)
+
+            with patch(
+                "Pi_Zero.scripts.maintenance.get_recordings_flag_dirs", return_value=[rec_dir]
+            ):
+                ok = set_maintenance_local(
+                    self.boot_dir,
+                    enable=False,
+                    toggle_hardware=False,
+                    extra_flag_dirs=[extra_boot],
+                )
+
+            self.assertTrue(ok)
+            self.assertFalse(
+                get_maintenance_status_local(self.boot_dir, extra_flag_dirs=[extra_boot, rec_dir])
+            )
+            for d in (self.boot_dir, extra_boot, rec_dir):
+                for name in ("maintenance", "no_shutdown"):
+                    self.assertFalse(os.path.exists(os.path.join(d, name)))
+
+    def test_get_recordings_flag_dirs_includes_sudo_user(self):
+        with patch.dict(os.environ, {"SUDO_USER": "alice"}, clear=False):
+            dirs = get_recordings_flag_dirs()
+        self.assertIn("/home/alice/Wild_Life_Recordings", dirs)
+        self.assertIn("/home/alice/SquirrelFeeder/Wild_Life_Recordings", dirs)
+        self.assertIn("/home/david/Wild_Life_Recordings", dirs)
+        self.assertIn("/var/media/Wild_Life_Recordings", dirs)
+
+    @patch("Pi_Zero.scripts.maintenance.find_local_boot_partitions")
+    def test_main_field_cleans_companion_boot_partition(self, mock_find):
+        with tempfile.TemporaryDirectory() as companion_boot:
+            mock_find.return_value = [self.boot_dir, companion_boot]
+            with open(os.path.join(companion_boot, "maintenance"), "w") as f:
+                f.write("")
+            with open(os.path.join(companion_boot, "no_shutdown"), "w") as f:
+                f.write("")
+
+            with patch("sys.argv", ["maintenance.py", "field", "--no-hardware-toggle"]):
+                code = main()
+                self.assertEqual(code, 0)
+
+            self.assertFalse(os.path.exists(os.path.join(companion_boot, "maintenance")))
+            self.assertFalse(os.path.exists(os.path.join(companion_boot, "no_shutdown")))
 
 
 if __name__ == "__main__":

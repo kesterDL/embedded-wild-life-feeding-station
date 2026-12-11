@@ -149,8 +149,8 @@ optimize_pi_zero() {
   echo ">>> Applying Raspberry Pi Zero / Zero W Optimization Profile <<<"
   echo ""
 
-  # 1. Mask non-essential services
-  echo "[1/5] Masking unnecessary services for Pi Zero..."
+  # 1. Mask non-essential services in a single batch (avoids slow per-unit daemon-reloads on ARMv6)
+  echo "[1/6] Masking unnecessary services for Pi Zero..."
   SERVICES=(
     bluetooth.service
     hciuart.service
@@ -163,34 +163,70 @@ optimize_pi_zero() {
     cups.service
     cups-browsed.service
     apt-daily.service
+    apt-daily.timer
     apt-daily-upgrade.service
+    apt-daily-upgrade.timer
     man-db.service
+    man-db.timer
+    fstrim.service
+    fstrim.timer
     keyboard-setup.service
+    console-setup.service
     cloud-init.service
     cloud-init-main.service
     cloud-init-local.service
     cloud-init-network.service
+    cloud-config.service
+    cloud-final.service
+    NetworkManager-wait-online.service
+    udisks2.service
+    alsa-restore.service
+    systemd-udev-settle.service
+    systemd-journal-flush.service
+    rpi-eeprom-update.service
   )
 
+  INSTALLED_UNITS=$(systemctl list-unit-files --no-legend --no-pager 2>/dev/null | awk '{print $1}' || true)
+  EXISTING_SERVICES=()
   for s in "${SERVICES[@]}"; do
-    if systemctl list-unit-files "$s" &>/dev/null; then
-      systemctl disable "$s" 2>/dev/null || true
-      systemctl mask "$s" 2>/dev/null || true
+    if printf '%s\n' "$INSTALLED_UNITS" | grep -Fxq "$s"; then
+      EXISTING_SERVICES+=("$s")
     fi
   done
+
+  if [ "${#EXISTING_SERVICES[@]}" -gt 0 ]; then
+    systemctl disable --no-reload "${EXISTING_SERVICES[@]}" 2>/dev/null || true
+    systemctl mask --no-reload "${EXISTING_SERVICES[@]}" 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+  fi
 
   # Disable cloud-init
   mkdir -p /etc/cloud
   touch /etc/cloud/cloud-init.disabled
 
   # 2. Add Fast Boot Config to /boot/config.txt or /boot/firmware/config.txt
-  echo "[2/5] Optimizing config.txt for Pi Zero..."
+  echo "[2/6] Optimizing config.txt for Pi Zero..."
   CONFIG_TXT="/boot/config.txt"
   if [ -f "/boot/firmware/config.txt" ]; then
     CONFIG_TXT="/boot/firmware/config.txt"
   fi
 
   if [ -f "$CONFIG_TXT" ]; then
+    # Bypass 14+ MB initramfs loading and decompression (saves ~8s on single-core ARMv6)
+    if grep -q "^[[:space:]]*auto_initramfs=" "$CONFIG_TXT"; then
+      sed -i 's/^[[:space:]]*auto_initramfs=.*/auto_initramfs=0/' "$CONFIG_TXT"
+    else
+      echo "auto_initramfs=0" >> "$CONFIG_TXT"
+    fi
+    sed -i 's/^[[:space:]]*initramfs initramfs\([[:space:]]\|$\)/# initramfs initramfs\1/' "$CONFIG_TXT"
+
+    # Disable onboard audio driver to save boot time and power
+    if grep -q "^[[:space:]]*dtparam=audio=" "$CONFIG_TXT"; then
+      sed -i 's/^[[:space:]]*dtparam=audio=.*/dtparam=audio=off/' "$CONFIG_TXT"
+    else
+      echo "dtparam=audio=off" >> "$CONFIG_TXT"
+    fi
+
     # Disable Bluetooth radio (saves ~15-20 mA)
     grep -q "dtoverlay=disable-bt" "$CONFIG_TXT" || echo "dtoverlay=disable-bt" >> "$CONFIG_TXT"
 
@@ -204,7 +240,7 @@ optimize_pi_zero() {
   fi
 
   # 3. Add Fast Boot Kernel Parameters to cmdline.txt
-  echo "[3/5] Applying fastboot kernel parameters to cmdline.txt..."
+  echo "[3/6] Applying fastboot kernel parameters to cmdline.txt..."
   CMDLINE_TXT="/boot/cmdline.txt"
   if [ -f "/boot/firmware/cmdline.txt" ]; then
     CMDLINE_TXT="/boot/firmware/cmdline.txt"
@@ -223,12 +259,28 @@ optimize_pi_zero() {
     [ "$MODIFIED" = true ] && echo "$CURRENT_CMDLINE" > "$CMDLINE_TXT"
   fi
 
-  # 4. Create Mountpoint for Removable USB Drive
-  echo "[4/5] Ensuring /mnt/usb_storage mountpoint exists..."
+  # 4. Configure Volatile Systemd Journal (prevents SD card write stalls on boot/halt)
+  echo "[4/6] Configuring volatile systemd journal..."
+  JOURNAL_CONF="/etc/systemd/journald.conf"
+  if [ -f "$JOURNAL_CONF" ]; then
+    if grep -q "^#\?Storage=" "$JOURNAL_CONF"; then
+      sed -i 's/^#\?Storage=.*/Storage=volatile/' "$JOURNAL_CONF"
+    else
+      echo "Storage=volatile" >> "$JOURNAL_CONF"
+    fi
+    if grep -q "^#\?RuntimeMaxUse=" "$JOURNAL_CONF"; then
+      sed -i 's/^#\?RuntimeMaxUse=.*/RuntimeMaxUse=16M/' "$JOURNAL_CONF"
+    else
+      echo "RuntimeMaxUse=16M" >> "$JOURNAL_CONF"
+    fi
+  fi
+
+  # 5. Create Mountpoint for Removable USB Drive
+  echo "[5/6] Ensuring /mnt/usb_storage mountpoint exists..."
   mkdir -p /mnt/usb_storage
 
-  # 5. Turn Off HDMI and LEDs in rc.local
-  echo "[5/5] Configuring low-power hardware shutoffs in rc.local..."
+  # 6. Turn Off HDMI and LEDs in rc.local
+  echo "[6/6] Configuring low-power hardware shutoffs in rc.local..."
   RC_LOCAL="/etc/rc.local"
   if [ -f "$RC_LOCAL" ]; then
     if ! grep -q "tvservice -o" "$RC_LOCAL"; then
